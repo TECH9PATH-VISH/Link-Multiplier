@@ -1,16 +1,20 @@
-# React + Vite
+# Link Multiplier
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+A premium, modern web utility built with React, Vite, and Tailwind CSS designed to batch-open links while mitigating browser popup blocker restrictions.
 
-Currently, two official plugins are available:
+## Key Features
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+1. **Unique Click Identifiers (`click_id`)**:
+   - For every link opened in the batch, the app appends a cryptographically unique `?click_id=<uuid>` query parameter.
+   - This ensures downstream web analytics and click trackers count each visit individually.
 
-## React Compiler
+2. **Smart Delay**:
+   - Introduce customizable randomized delays (e.g. 0.1s to 2.0s) between tab openings to simulate human navigation.
+   - *Note:* Enabling delayed opening requires you to configure your browser to "Always allow popups" for this site.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+3. **Batch Operations**:
+   - Group links into manageable batches (e.g., 5, 10, 20, or 50 per click) so your browser stays responsive.
 
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+4. **Console Log & Interactive Queue**:
+   - Inspect all unique URLs before opening them.
+   - Click any item card in the queue to copy its unique URL directly to your clipboard.
