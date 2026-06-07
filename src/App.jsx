@@ -1,12 +1,33 @@
 import { useState, useEffect, useRef } from 'react'
 import './App.css'
 
+// Helper to append a unique click_id to the URL
+const appendUniqueId = (baseUrl) => {
+  try {
+    const urlObj = new URL(baseUrl)
+    // Generate high-entropy cryptographic UUID, fall back to random string + timestamp
+    const clickId = typeof crypto !== 'undefined' && crypto.randomUUID
+      ? crypto.randomUUID()
+      : Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
+    
+    urlObj.searchParams.set('click_id', clickId)
+    return { url: urlObj.toString(), clickId }
+  } catch (e) {
+    const clickId = Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
+    const separator = baseUrl.includes('?') ? '&' : '?';
+    return { url: `${baseUrl}${separator}click_id=${clickId}`, clickId }
+  }
+}
+
 function App() {
   // Input states
   const [url, setUrl] = useState('https://example.com')
   const [totalCount, setTotalCount] = useState(10)
   const [batchSize, setBatchSize] = useState(5)
   const [urlError, setUrlError] = useState('')
+  const [useDelay, setUseDelay] = useState(false)
+  const [minDelay, setMinDelay] = useState(0.1)
+  const [maxDelay, setMaxDelay] = useState(0.5)
 
   // Session states
   const [sessionActive, setSessionActive] = useState(false)
@@ -57,23 +78,31 @@ function App() {
     const count = Math.min(Math.max(parseInt(totalCount) || 1, 1), 100)
     const bSize = Math.min(Math.max(parseInt(batchSize) || 1, 1), 50)
 
-    const initialQueue = Array.from({ length: count }, (_, i) => ({
-      id: i + 1,
-      url: url.trim(),
-      status: 'pending',
-    }))
+    // Generate queue items with a unique click_id query parameter appended to the URL
+    const initialQueue = Array.from({ length: count }, (_, i) => {
+      const { url: uniqueUrl, clickId } = appendUniqueId(url.trim());
+      return {
+        id: i + 1,
+        url: uniqueUrl,
+        clickId,
+        status: 'pending',
+      };
+    })
 
     setQueue(initialQueue)
     setOpenedCount(0)
     setSessionActive(true)
     setLogs([]) // Clear old logs
 
-    addLog(`Initialized queue for ${count} links. URL: ${url.trim()}`)
+    addLog(`Initialized queue for ${count} links. Base URL: ${url.trim()}`)
+    if (useDelay) {
+      addLog(`Smart Delay enabled: Random delay between ${minDelay.toFixed(1)}s and ${maxDelay.toFixed(1)}s will be used.`)
+    }
     addLog(`Batch size set to ${bSize}. Press "Open Next Batch" to begin.`)
   }
 
-  // Execute next batch
-  const handleOpenNextBatch = () => {
+  // Execute next batch asynchronously to support optional randomized delays
+  const handleOpenNextBatch = async () => {
     if (!sessionActive || openedCount >= queue.length) return
 
     const pendingItems = queue.filter(item => item.status === 'pending')
@@ -83,38 +112,76 @@ function App() {
 
     addLog(`Attempting to launch batch of ${batchToOpen.length} tabs...`)
 
-    // We do window.open for each item.
-    // In browsers, opening multiple tabs on a single click might require popup permissions.
-    // By keeping the loop small and directly inside this click event, it helps.
-    const updatedQueue = [...queue]
-    batchToOpen.forEach((item) => {
-      try {
-        const newWindow = window.open(item.url, '_blank')
-        if (newWindow) {
-          // Find item in our main queue and update it
-          const index = updatedQueue.findIndex(q => q.id === item.id)
-          if (index !== -1) {
-            updatedQueue[index].status = 'opened'
-          }
-        } else {
-          addLog(`⚠ Warning: Browser blocked opening tab #${item.id}. Check popup settings.`)
+    if (useDelay) {
+      let localOpened = 0;
+      for (let i = 0; i < batchToOpen.length; i++) {
+        const item = batchToOpen[i];
+        
+        // Apply randomized delay between minDelay and maxDelay (except for the first tab)
+        if (i > 0) {
+          const randomTime = Math.random() * (maxDelay - minDelay) + minDelay;
+          addLog(`Sleeping for ${randomTime.toFixed(2)} seconds to mimic human activity...`);
+          await new Promise(resolve => setTimeout(resolve, randomTime * 1000));
         }
-      } catch (err) {
-        addLog(`❌ Error opening tab #${item.id}: ${err.message}`)
+
+        try {
+          addLog(`Launching unique click #${item.id} (click_id: ${item.clickId.substring(0, 12)}...)`);
+          const newWindow = window.open(item.url, '_blank');
+          if (newWindow) {
+            localOpened++;
+            setQueue((prevQueue) => {
+              const updated = [...prevQueue];
+              const idx = updated.findIndex(q => q.id === item.id);
+              if (idx !== -1) updated[idx].status = 'opened';
+              return updated;
+            });
+            setOpenedCount((prev) => {
+              const nextOpened = prev + 1;
+              if (nextOpened === queue.length) {
+                addLog(`🎉 Completed! All ${queue.length} links have been triggered.`);
+              }
+              return nextOpened;
+            });
+          } else {
+            addLog(`⚠ Warning: Browser blocked opening tab #${item.id}. Check popup settings.`);
+          }
+        } catch (err) {
+          addLog(`❌ Error opening tab #${item.id}: ${err.message}`);
+        }
       }
-    })
+      addLog(`Batch launch complete. Successfully opened ${localOpened} tab(s) in this batch.`);
+    } else {
+      // Instant concurrent launch (original behavior but with unique click_id parameters)
+      const updatedQueue = [...queue]
+      let localOpened = 0;
+      
+      batchToOpen.forEach((item) => {
+        try {
+          addLog(`Launching unique click #${item.id} (click_id: ${item.clickId.substring(0, 12)}...)`);
+          const newWindow = window.open(item.url, '_blank')
+          if (newWindow) {
+            localOpened++;
+            const index = updatedQueue.findIndex(q => q.id === item.id)
+            if (index !== -1) {
+              updatedQueue[index].status = 'opened'
+            }
+          } else {
+            addLog(`⚠ Warning: Browser blocked opening tab #${item.id}. Check popup settings.`)
+          }
+        } catch (err) {
+          addLog(`❌ Error opening tab #${item.id}: ${err.message}`)
+        }
+      })
 
-    setQueue(updatedQueue)
-    
-    // Recalculate opened count
-    const newOpenedCount = updatedQueue.filter(item => item.status === 'opened').length
-    const newlyOpened = newOpenedCount - openedCount
-    
-    setOpenedCount(newOpenedCount)
-    addLog(`Successfully opened ${newlyOpened} new tab(s). Progress: ${newOpenedCount}/${queue.length}`)
+      setQueue(updatedQueue)
+      
+      const newOpenedCount = updatedQueue.filter(item => item.status === 'opened').length
+      setOpenedCount(newOpenedCount)
+      addLog(`Successfully opened ${localOpened} new tab(s). Progress: ${newOpenedCount}/${queue.length}`)
 
-    if (newOpenedCount === queue.length) {
-      addLog(`🎉 Completed! All ${queue.length} links have been triggered.`)
+      if (newOpenedCount === queue.length) {
+        addLog(`🎉 Completed! All ${queue.length} links have been triggered.`)
+      }
     }
   }
 
@@ -256,6 +323,72 @@ function App() {
                     </button>
                   ))}
                 </div>
+              </div>
+
+              {/* Delay Configuration */}
+              <div className="flex flex-col gap-3 p-4 rounded-2xl bg-gray-900/40 border border-gray-800/80">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-semibold uppercase tracking-wider text-gray-400 flex items-center gap-2">
+                    <svg className="w-4 h-4 text-purple-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                    </svg>
+                    Enable Smart Delay
+                  </label>
+                  <label className="relative inline-flex items-center cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={useDelay}
+                      onChange={(e) => setUseDelay(e.target.checked)}
+                      disabled={sessionActive}
+                      className="sr-only peer"
+                    />
+                    <div className="w-9 h-5 bg-gray-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-gray-300 after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-purple-600 peer-disabled:opacity-40 peer-disabled:cursor-not-allowed"></div>
+                  </label>
+                </div>
+
+                {useDelay && (
+                  <div className="flex flex-col gap-3 mt-1 transition-all duration-300">
+                    <div className="text-[10px] text-amber-400/90 leading-relaxed bg-amber-500/5 border border-amber-500/10 p-2.5 rounded-xl">
+                      <strong>Note:</strong> Delayed tab opening escapes browser user-gesture checks. You <strong>must</strong> set your browser to "Always allow popups" for this site, or only the first tab will open.
+                    </div>
+
+                    {/* Min Delay */}
+                    <div className="flex flex-col gap-1.5">
+                      <div className="flex justify-between text-[11px] text-gray-400 font-mono">
+                        <span>Min Delay</span>
+                        <span>{minDelay.toFixed(1)}s</span>
+                      </div>
+                      <input
+                        type="range"
+                        min="0.1"
+                        max="2.0"
+                        step="0.1"
+                        value={minDelay}
+                        onChange={(e) => setMinDelay(Math.min(parseFloat(e.target.value) || 0.1, maxDelay))}
+                        disabled={sessionActive}
+                        className="w-full h-1 bg-gray-800 rounded-lg appearance-none cursor-pointer accent-purple-500 disabled:opacity-50"
+                      />
+                    </div>
+
+                    {/* Max Delay */}
+                    <div className="flex flex-col gap-1.5">
+                      <div className="flex justify-between text-[11px] text-gray-400 font-mono">
+                        <span>Max Delay</span>
+                        <span>{maxDelay.toFixed(1)}s</span>
+                      </div>
+                      <input
+                        type="range"
+                        min="0.1"
+                        max="2.0"
+                        step="0.1"
+                        value={maxDelay}
+                        onChange={(e) => setMaxDelay(Math.max(parseFloat(e.target.value) || 0.1, minDelay))}
+                        disabled={sessionActive}
+                        className="w-full h-1 bg-gray-800 rounded-lg appearance-none cursor-pointer accent-purple-500 disabled:opacity-50"
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Form Action Button */}
@@ -466,16 +599,30 @@ function App() {
                       {queue.map((item) => (
                         <div
                           key={item.id}
-                          className={`px-3 py-2 rounded-xl border flex items-center justify-between gap-2 text-xs font-mono transition-all ${
+                          title="Click to copy unique URL"
+                          onClick={() => {
+                            try {
+                              navigator.clipboard.writeText(item.url);
+                              addLog(`Copied unique URL for #${item.id} to clipboard.`);
+                            } catch (err) {
+                              addLog(`Failed to copy URL: ${err.message}`);
+                            }
+                          }}
+                          className={`px-3 py-2 rounded-xl border flex flex-col gap-1.5 text-xs font-mono transition-all cursor-pointer hover:border-gray-750 select-none ${
                             item.status === 'opened'
                               ? 'bg-emerald-500/5 border-emerald-500/20 text-emerald-400/90'
-                              : 'bg-gray-900/40 border-gray-800 text-gray-400'
+                              : 'bg-gray-900/40 border-gray-800 text-gray-400 hover:bg-gray-800/20'
                           }`}
                         >
-                          <span className="font-semibold">#{item.id}</span>
-                          <span className="text-[10px] uppercase font-bold truncate max-w-[80px]">
-                            {item.status === 'opened' ? 'Opened' : 'Pending'}
-                          </span>
+                          <div className="flex items-center justify-between w-full">
+                            <span className="font-semibold">#{item.id}</span>
+                            <span className="text-[10px] uppercase font-bold">
+                              {item.status === 'opened' ? 'Opened' : 'Pending'}
+                            </span>
+                          </div>
+                          <div className="text-[9px] text-gray-500 truncate w-full border-t border-gray-900/60 pt-1">
+                            id: {item.clickId ? `${item.clickId.substring(0, 12)}...` : 'n/a'}
+                          </div>
                         </div>
                       ))}
                     </div>
